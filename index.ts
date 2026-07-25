@@ -4,15 +4,23 @@ import { FluxDispatcher, SelectedChannelStore } from "@webpack/common";
 
 const MessageStore = findByPropsLazy("getMessages", "getMessage");
 
+const SELECTOR = "[class*=ephemeralMessage_] a[role='link']";
+
 export default definePlugin({
     name: "DismissAllEphemeral",
     description: "Shift-click 'Dismiss message' to dismiss all ephemeral messages in the current channel",
     authors: [{ name: "ren", id: 163734654040539136n }],
 
-    _listener: null as ((e: MouseEvent) => void) | null,
+    _listeners: {} as Record<string, (e: any) => void>,
+
+    _setDismissText(all: boolean) {
+        document.querySelectorAll<HTMLElement>(SELECTOR).forEach(el => {
+            el.textContent = all ? "Dismiss all messages" : "Dismiss message";
+        });
+    },
 
     start() {
-        this._listener = (e: MouseEvent) => {
+        this._listeners.click = (e: MouseEvent) => {
             if (!e.shiftKey) return;
             const target = e.target as HTMLElement;
             if (target.tagName !== "A" || target.getAttribute("role") !== "link") return;
@@ -30,13 +38,30 @@ export default definePlugin({
                     FluxDispatcher.dispatch({ type: "MESSAGE_DELETE", id: msg.id, channelId });
             }
         };
-        document.addEventListener("click", this._listener, true);
+
+        this._listeners.keydown = (e: KeyboardEvent) => {
+            if (e.key === "Shift") this._setDismissText(true);
+        };
+
+        this._listeners.keyup = (e: KeyboardEvent) => {
+            if (e.key === "Shift") this._setDismissText(false);
+        };
+
+        // Restore if window loses focus while shift is held
+        this._listeners.blur = () => this._setDismissText(false);
+
+        document.addEventListener("click", this._listeners.click, true);
+        document.addEventListener("keydown", this._listeners.keydown);
+        document.addEventListener("keyup", this._listeners.keyup);
+        window.addEventListener("blur", this._listeners.blur);
     },
 
     stop() {
-        if (this._listener) {
-            document.removeEventListener("click", this._listener, true);
-            this._listener = null;
-        }
+        document.removeEventListener("click", this._listeners.click, true);
+        document.removeEventListener("keydown", this._listeners.keydown);
+        document.removeEventListener("keyup", this._listeners.keyup);
+        window.removeEventListener("blur", this._listeners.blur);
+        this._setDismissText(false);
+        this._listeners = {};
     },
 });
