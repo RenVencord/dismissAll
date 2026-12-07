@@ -1,42 +1,63 @@
 import definePlugin from "@utils/types";
-import { findByPropsLazy } from "@webpack";
-import { FluxDispatcher, SelectedChannelStore } from "@webpack/common";
+import { findStoreLazy } from "@webpack";
+import { MessageActions } from "@webpack/common";
 
-const MessageStore = findByPropsLazy("getMessages", "getMessage");
+const EphemeralMessageStore = findStoreLazy("EphemeralMessageStore");
 
-const SELECTOR = "[class*=ephemeralMessage_] a[role='link']";
+// MessageFlags.Ephemeral
+const EPHEMERAL_FLAG = 64;
+// Discord's isEphemeral check also excludes this message type
+const IN_GAME_MESSAGE_NUX = 51;
+
+function isDismissableEphemeral(message: any): boolean {
+    return ((message?.flags ?? 0) & EPHEMERAL_FLAG) !== 0 && message.type !== IN_GAME_MESSAGE_NUX;
+}
+
+function getEphemeralMessage(el: HTMLElement): any {
+    const fiberKey = Object.keys(el).find(k => k.startsWith("__reactFiber$"));
+    if (!fiberKey) return null;
+    let fiber: any = (el as any)[fiberKey];
+    for (let depth = 0; fiber != null && depth < 20; depth++, fiber = fiber.return) {
+        const { message, onDeleteMessage } = fiber?.memoizedProps ?? {};
+        if (isDismissableEphemeral(message) && typeof onDeleteMessage === "function")
+            return message;
+    }
+    return null;
+}
+
+function dismissAll(channelId: string) {
+    for (const message of EphemeralMessageStore.getMessages(channelId)) {
+        if (isDismissableEphemeral(message))
+            MessageActions.dismissAutomatedMessage(message);
+    }
+}
 
 export default definePlugin({
     name: "DismissAllEphemeral",
     description: "Shift-click 'Dismiss message' to dismiss all ephemeral messages in the current channel",
     authors: [{ name: "ren", id: 163734654040539136n }],
 
-    _listeners: {} as Record<string, (e: any) => void>,
+    _listeners: {} as Record<string, any>,
 
     _setDismissText(all: boolean) {
-        document.querySelectorAll<HTMLElement>(SELECTOR).forEach(el => {
-            el.textContent = all ? "Dismiss all messages" : "Dismiss message";
+        document.querySelectorAll<HTMLElement>("a[role='link']").forEach(el => {
+            if (getEphemeralMessage(el))
+                el.textContent = all ? "Dismiss all messages" : "Dismiss message";
         });
     },
 
     start() {
         this._listeners.click = (e: MouseEvent) => {
             if (!e.shiftKey) return;
-            const target = e.target as HTMLElement;
-            if (target.tagName !== "A" || target.getAttribute("role") !== "link") return;
-            if (!target.closest("[class*=ephemeralMessage_]")) return;
+            const target = (e.target as HTMLElement).closest("a[role='link']") as HTMLElement | null;
+            if (!target) return;
+            const message = getEphemeralMessage(target);
+            if (!message) return;
 
             e.stopImmediatePropagation();
             e.preventDefault();
 
-            const channelId = SelectedChannelStore.getChannelId();
-            if (!channelId) return;
-
-            const all: any[] = MessageStore.getMessages(channelId)?._array ?? [];
-            for (const msg of all) {
-                if (msg?.flags & 64)
-                    FluxDispatcher.dispatch({ type: "MESSAGE_DELETE", id: msg.id, channelId });
-            }
+            dismissAll(message.channel_id);
         };
 
         this._listeners.keydown = (e: KeyboardEvent) => {
